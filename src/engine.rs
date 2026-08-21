@@ -12,16 +12,54 @@ pub struct Config {
     pub method: String,
     pub payloads: Vec<String>,
     pub locations: Vec<String>,
+    pub proxies: Vec<String>,
     pub mode: String,
     pub delay_ms: u64,
     pub max_rotations: u32,
     pub timeout_secs: u64,
 }
 
+fn build_client(proxy: Option<&str>, timeout_secs: u64) -> Result<Client> {
+    let mut builder = Client::builder().timeout(Duration::from_secs(timeout_secs));
+    if let Some(p) = proxy {
+        builder = builder.proxy(reqwest::Proxy::all(p)?);
+    }
+    Ok(builder.build()?)
+}
+
+async fn egress_ip(client: &Client, timeout_secs: u64) -> Result<String> {
+    for _ in 0..5 {
+        if let Ok(resp) = client
+            .get("https://ipinfo.io/ip")
+            .timeout(Duration::from_secs(timeout_secs))
+            .send()
+            .await
+        {
+            if let Ok(body) = resp.text().await {
+                let ip = body.trim().to_string();
+                if !ip.is_empty() {
+                    return Ok(ip);
+                }
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(700)).await;
+    }
+    anyhow::bail!("could not determine exit ip")
+}
+
 pub async fn run(cfg: Config) -> Result<()> {
-    let client = Client::builder()
-        .timeout(Duration::from_secs(cfg.timeout_secs))
-        .build()?;
+    let mut clients: Vec<Client> = Vec::new();
+    if cfg.proxies.is_empty() {
+        clients.push(build_client(None, cfg.timeout_secs)?);
+    } else {
+        for p in &cfg.proxies {
+            match build_client(Some(p), cfg.timeout_secs) {
+                Ok(c) => clients.push(c),
+                Err(e) => println!("{} skipping proxy {p}: {e}", "[!]".yellow()),
+            }
+        }
+        anyhow::ensure!(!clients.is_empty(), "no usable proxies");
+    }
 
     let mut locations = cfg.locations.clone();
     if cfg.mode == "random" {
@@ -29,12 +67,13 @@ pub async fn run(cfg: Config) -> Result<()> {
     }
 
     let mut loc_idx = 0usize;
+    let mut proxy_idx = 0usize;
     let mut rotations = 0u32;
     let mut hits = 0u32;
     let mut seen_ips: HashSet<String> = HashSet::new();
     let mut waf_signatures: HashSet<String> = HashSet::new();
 
-    let start_ip = mullvad::exit_ip(Duration::from_secs(cfg.timeout_secs))
+    let start_ip = egress_ip(&clients[0], cfg.timeout_secs)
         .await
         .unwrap_or_else(|_| "unknown".into());
     seen_ips.insert(start_ip.clone());
@@ -44,13 +83,10 @@ pub async fn run(cfg: Config) -> Result<()> {
         for m in mutate::mutate(payload) {
             let url = build_url(&cfg.url, &cfg.param, &m.value);
             let builder = match cfg.method.as_str() {
-                "POST" => client.post(&url),
-                _ => client.get(&url),
+                "POST" => clients[proxy_idx].post(&url),
+                _ => clients[proxy_idx].get(&url),
             };
-            let resp = builder
-                .header("user-agent", random_ua())
-                .send()
-                .await;
+            let resp = builder.header("user-agent", random_ua()).send().await;
 
             let verdict = match resp {
                 Ok(r) => detect::classify(r).await,
@@ -76,32 +112,58 @@ pub async fn run(cfg: Config) -> Result<()> {
                         println!("{}", "[!] max rotations reached, stopping".yellow());
                         break 'outer;
                     }
+                    rotations += 1;
 
-                    if !locations.is_empty() {
+                    if !cfg.proxies.is_empty() {
+                        proxy_idx = (proxy_idx + 1) % clients.len();
+                        let p = &cfg.proxies[proxy_idx];
+                        println!("{} switched to proxy {p}", "[*]".cyan());
+                        let ip = egress_ip(&clients[proxy_idx], cfg.timeout_secs)
+                            .await
+                            .unwrap_or_else(|_| "unknown".into());
+                        if seen_ips.insert(ip.clone()) {
+                            println!("{} new exit-ip={ip}", "[*]".cyan());
+                        } else {
+                            println!("{} proxy returned known exit-ip {ip}", "[!]".yellow());
+                        }
+                    } else if !locations.is_empty() {
                         let loc = &locations[loc_idx % locations.len()];
                         loc_idx += 1;
                         println!("{} mullvad relay set location {loc}", "[*]".cyan());
                         mullvad::set_location(loc)?;
                         mullvad::connect()?;
+
+                        let st = mullvad::wait_connected(Duration::from_secs(30)).await?;
+                        match (&st.relay, &st.ipv4) {
+                            (Some(relay), Some(ip)) => println!("{} tunnel up via {relay} ({ip})", "[*]".cyan()),
+                            (Some(relay), None) => println!("{} tunnel up via {relay}", "[*]".cyan()),
+                            _ => {}
+                        }
+
+                        let new_ip = egress_ip(&clients[0], cfg.timeout_secs).await?;
+                        if seen_ips.contains(&new_ip) {
+                            println!("{} rotation returned same exit-ip {new_ip}", "[!]".yellow());
+                            continue;
+                        }
+                        seen_ips.insert(new_ip.clone());
+                        println!("{} new exit-ip={new_ip}", "[*]".cyan());
                     } else {
                         println!("{} mullvad reconnect", "[*]".cyan());
                         mullvad::reconnect()?;
-                    }
-                    rotations += 1;
 
-                    let st = mullvad::wait_connected(Duration::from_secs(30)).await?;
-                    match (&st.relay, &st.ipv4) {
-                        (Some(relay), Some(ip)) => println!("{} tunnel up via {relay} ({ip})", "[*]".cyan()),
-                        (Some(relay), None) => println!("{} tunnel up via {relay}", "[*]".cyan()),
-                        _ => {}
+                        let st = mullvad::wait_connected(Duration::from_secs(30)).await?;
+                        if let Some(relay) = &st.relay {
+                            println!("{} tunnel up via {relay}", "[*]".cyan());
+                        }
+
+                        let new_ip = egress_ip(&clients[0], cfg.timeout_secs).await?;
+                        if seen_ips.contains(&new_ip) {
+                            println!("{} rotation returned same exit-ip {new_ip}", "[!]".yellow());
+                            continue;
+                        }
+                        seen_ips.insert(new_ip.clone());
+                        println!("{} new exit-ip={new_ip}", "[*]".cyan());
                     }
-                    let new_ip = mullvad::exit_ip(Duration::from_secs(cfg.timeout_secs)).await?;
-                    if seen_ips.contains(&new_ip) {
-                        println!("{} rotation returned same exit-ip {new_ip}", "[!]".yellow());
-                        continue;
-                    }
-                    seen_ips.insert(new_ip.clone());
-                    println!("{} new exit-ip={new_ip}", "[*]".cyan());
                 }
             }
 

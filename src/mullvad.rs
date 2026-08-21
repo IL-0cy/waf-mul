@@ -83,19 +83,3 @@ pub async fn wait_connected(timeout: Duration) -> Result<Status> {
         sleep(Duration::from_millis(500)).await;
     }
 }
-
-pub async fn exit_ip(timeout: Duration) -> Result<String> {
-    let client = reqwest::Client::builder().timeout(timeout).build()?;
-    for _ in 0..5 {
-        if let Ok(resp) = client.get("https://ipinfo.io/ip").send().await {
-            if let Ok(body) = resp.text().await {
-                let ip = body.trim().to_string();
-                if !ip.is_empty() {
-                    return Ok(ip);
-                }
-            }
-        }
-        sleep(Duration::from_millis(700)).await;
-    }
-    bail!("could not determine exit ip")
-}

@@ -17,6 +17,7 @@ It combines two evasion layers into a single async Rust binary:
 ## ✨ Features
 
 - 🔄 **Automatic Mullvad relay rotation** on WAF block / HTTP 429 / rate-limit detection
+- 🧦 **SOCKS5/HTTP proxy-pool mode** — per-request egress rotation without touching the system tunnel (`--proxies-file`)
 - 🧬 **Payload mutation engine**: raw, random-case, URL-encode, double-encode, tab-newline injection, comment-split
 - 🕵️ **WAF fingerprinting**: Cloudflare, Akamai, Imperva, Sucuri, generic challenge pages, rate-limit responses
 - ✅ **Exit-IP verification** after every rotation (no blind retries from a stale address)
@@ -81,8 +82,12 @@ https://ipinfo.io/ip                     # confirm new exit IP
 
 ## 📖 Documentation
 
-- [Usage & CLI reference](docs/USAGE.md)
+- [Usage & CLI reference](docs/USAGE.md) — proxy pool mode, censored-network hardening
 - [Architecture internals](docs/ARCHITECTURE.md)
+
+## 🏷️ Releases
+
+Prebuilt binaries (Linux x86_64, macOS x86_64/ARM64, Windows x86_64) are attached automatically to every `v*` tag release via GitHub Actions.
 
 ## ⚠️ Legal Disclaimer
 

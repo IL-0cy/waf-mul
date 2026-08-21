@@ -52,10 +52,15 @@ Fingerprints are compiled once into a static table: Cloudflare (`just a moment`,
 
 State machine per run:
 
-1. Snapshot current exit IP.
+1. Snapshot current exit IP (through the active client, so proxy mode reports the proxy's egress).
 2. For each payload → generate mutations → send request (rotating User-Agent pool).
-3. On `Blocked`: check the rotation budget, advance through the location list (or plain `mullvad reconnect` if no list given), wait for tunnel-up, verify the exit IP changed. If the IP is unchanged, rotate again instead of wasting the retry.
+3. On `Blocked`: check the rotation budget, then rotate via the highest-priority source:
+   - **Proxy pool** (`--proxy` / `--proxies-file`): advance to the next pre-built proxied client and verify its egress IP.
+   - **Mullvad locations** (`--locations`): `relay set location` → wait tunnel-up → verify exit IP changed.
+   - **Fallback**: plain `mullvad reconnect`.
 4. Track hits, distinct exit IPs, and observed WAF signatures for the end-of-run summary.
+
+One `reqwest::Client` is built per proxy up front (reqwest proxies are client-scoped), so switching is a zero-cost index bump.
 
 ## Design Notes
 
@@ -65,7 +70,7 @@ State machine per run:
 
 ## Roadmap
 
-- [ ] SOCKS5 proxy-pool backend as alternative transport
+- [x] SOCKS5 proxy-pool backend as alternative transport
 - [ ] Response diffing to auto-generate new WAF fingerprints
 - [ ] JSON/CSV report export for bounty write-ups
 - [ ] Header-order and HTTP/2 fingerprint randomization

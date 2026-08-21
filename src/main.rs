@@ -34,6 +34,12 @@ struct Args {
     )]
     locations: Vec<String>,
 
+    #[arg(long, help = "Single proxy URL (socks5:// or http://), e.g. socks5://127.0.0.1:1080")]
+    proxy: Option<String>,
+
+    #[arg(long, help = "File with proxy URLs, one per line; rotates to next proxy on block")]
+    proxies_file: Option<PathBuf>,
+
     #[arg(long, default_value = "sequential", help = "Location rotation mode: sequential|random")]
     mode: String,
 
@@ -64,12 +70,28 @@ async fn main() -> Result<()> {
         "method must be GET or POST"
     );
 
+    let mut proxies: Vec<String> = Vec::new();
+    if let Some(p) = &args.proxy {
+        proxies.push(p.clone());
+    }
+    if let Some(f) = &args.proxies_file {
+        let file_proxies = std::fs::read_to_string(f)?
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .map(String::from)
+            .collect::<Vec<_>>();
+        anyhow::ensure!(!file_proxies.is_empty(), "no proxies loaded from {f:?}");
+        proxies.extend(file_proxies);
+    }
+
     engine::run(engine::Config {
         url: args.url,
         param: args.param,
         method: args.method.to_uppercase(),
         payloads,
         locations: args.locations,
+        proxies,
         mode: args.mode,
         delay_ms: args.delay_ms,
         max_rotations: args.max_rotations,
