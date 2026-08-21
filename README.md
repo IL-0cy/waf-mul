@@ -1,5 +1,9 @@
 # waf-mul
 
+<div align="center">
+  <img src="assets/logo.svg" alt="waf-mul: a request bolt punching through a shield, relay nodes orbiting it" width="200">
+</div>
+
 Fuzzes web targets past WAFs and rotates your Mullvad relay when you get blocked. Built for bug bounty work and authorized pentesting.
 
 [![Rust](https://img.shields.io/badge/rust-1.97%2B-orange?logo=rust)](https://www.rust-lang.org/)

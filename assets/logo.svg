@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="waf-mul logo">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#111823"/>
+      <stop offset="1" stop-color="#0a0e14"/>
+    </linearGradient>
+    <linearGradient id="bolt" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#ff5a1f"/>
+      <stop offset="1" stop-color="#ffb347"/>
+    </linearGradient>
+    <marker id="ah-y" viewBox="0 0 10 10" refX="6.5" refY="5" markerWidth="3.6" markerHeight="3.6" orient="auto">
+      <path d="M0 0 L10 5 L0 10 z" fill="#ffd524"/>
+    </marker>
+    <marker id="ah-o" viewBox="0 0 10 10" refX="5.5" refY="5" markerWidth="4" markerHeight="4" orient="auto">
+      <path d="M0 0 L10 5 L0 10 z" fill="#ff7a29"/>
+    </marker>
+  </defs>
+
+  <rect width="512" height="512" rx="100" fill="url(#bg)"/>
+
+  <!-- relay rotation arcs -->
+  <g fill="none" stroke="#ffd524" stroke-width="11" stroke-linecap="round">
+    <path d="M 85 200 A 180 180 0 0 1 415 186" marker-end="url(#ah-y)"/>
+    <path d="M 427 312 A 180 180 0 0 1 97 326" marker-end="url(#ah-y)"/>
+  </g>
+
+  <!-- relay nodes -->
+  <g>
+    <circle cx="256" cy="76" r="13" fill="#ffd524"/>
+    <circle cx="256" cy="76" r="5" fill="#0a0e14"/>
+    <circle cx="103" cy="352" r="11" fill="#ffd524" opacity="0.85"/>
+    <circle cx="103" cy="352" r="4" fill="#0a0e14"/>
+    <circle cx="412" cy="356" r="11" fill="#ffd524" opacity="0.85"/>
+    <circle cx="412" cy="356" r="4" fill="#0a0e14"/>
+  </g>
+
+  <!-- shield -->
+  <path d="M256 118 L366 158 V262 C366 334 322 386 256 414 C190 386 146 334 146 262 V158 Z"
+        fill="#182230" stroke="#31435c" stroke-width="9" stroke-linejoin="round"/>
+  <path d="M256 152 L334 182 V260 C334 314 302 354 256 378 C210 354 178 314 178 260 V182 Z"
+        fill="none" stroke="#22344a" stroke-width="6" stroke-linejoin="round"/>
+
+  <!-- cut behind the bolt -->
+  <line x1="150" y1="392" x2="356" y2="130" stroke="#0a0e14" stroke-width="38" stroke-linecap="round"/>
+
+  <!-- speed lines -->
+  <g stroke="#ff7a29" stroke-width="10" stroke-linecap="round" opacity="0.4">
+    <line x1="118" y1="322" x2="156" y2="276"/>
+    <line x1="150" y1="356" x2="188" y2="310"/>
+  </g>
+
+  <!-- bypass bolt -->
+  <line x1="150" y1="392" x2="352" y2="134" stroke="url(#bolt)" stroke-width="17" stroke-linecap="round" marker-end="url(#ah-o)"/>
+</svg>
