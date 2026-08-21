@@ -40,6 +40,16 @@ struct Args {
     #[arg(long, help = "File with proxy URLs, one per line; rotates to next proxy on block")]
     proxies_file: Option<PathBuf>,
 
+    #[arg(
+        long,
+        value_delimiter = ',',
+        help = "Extra hosts allowed for redirects (target host is always allowed). Subdomains included"
+    )]
+    scope: Vec<String>,
+
+    #[arg(long, default_value_t = 0, help = "Max random extra delay per request in ms")]
+    jitter_ms: u64,
+
     #[arg(long, default_value = "sequential", help = "Location rotation mode: sequential|random")]
     mode: String,
 
@@ -92,8 +102,10 @@ async fn main() -> Result<()> {
         payloads,
         locations: args.locations,
         proxies,
+        scope: args.scope.iter().map(|s| s.to_lowercase()).collect(),
         mode: args.mode,
         delay_ms: args.delay_ms,
+        jitter_ms: args.jitter_ms,
         max_rotations: args.max_rotations,
         timeout_secs: args.timeout_secs,
     })

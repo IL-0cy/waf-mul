@@ -1,64 +1,81 @@
-# Usage & CLI Reference
+# Usage and CLI reference
 
-## Prerequisites
+## Before you start
 
-1. Mullvad VPN app installed and logged in (`mullvad account login <account>`)
-2. Connect once manually to verify the tunnel works: `mullvad connect && mullvad status`
-3. Recommended: enable the kill switch so traffic never leaks during rotation:
+1. Install the Mullvad app and log in if you want relay rotation. Proxy mode works without it.
+2. Verify the tunnel once by hand: `mullvad connect && mullvad status`
+3. Consider the kill switch so nothing leaks if the tunnel drops mid-run:
 
 ```bash
 mullvad lockdown-mode set on
 ```
 
-## Command Line Options
+## Flags
 
-| Flag | Default | Description |
+| Flag | Default | What it does |
 |---|---|---|
-| `--url` | *(required)* | Target URL, e.g. `https://target.com/search` |
-| `--param` | *(required)* | Query parameter that receives each payload |
-| `--method` | `GET` | HTTP method, `GET` or `POST` |
-| `--payloads` | *(required)* | File with one payload per line; `#` starts a comment |
-| `--locations` | *(empty = reconnect only)* | Comma-separated Mullvad locations: `cc` or `cc:city` or `cc:city:host` |
-| `--proxy` | *(none)* | Single proxy URL (`socks5://` or `http://`) used for all requests |
-| `--proxies-file` | *(none)* | File with proxy URLs, one per line; rotates to the next proxy on block |
+| `--url` | required | Target URL, e.g. `https://target.com/search` |
+| `--param` | required | Query parameter that receives each payload |
+| `--method` | `GET` | HTTP method, GET or POST |
+| `--payloads` | required | File with one payload per line. Blank lines and `#` comments are skipped |
+| `--locations` | empty | Comma separated Mullvad locations: `cc`, `cc:city`, or `cc:city:host`. Empty means reconnect only |
+| `--proxy` | none | Single proxy URL, `socks5://` or `http://` |
+| `--proxies-file` | none | File with proxy URLs, one per line. Rotates to the next proxy on block |
+| `--scope` | target host only | Extra hosts allowed during redirects. Subdomains of each entry are included |
 | `--mode` | `sequential` | Location order: `sequential` or `random` |
-| `--delay-ms` | `500` | Sleep between requests |
-| `--max-rotations` | `30` | Hard cap on relay switches per run |
-| `--timeout-secs` | `10` | Per-request HTTP timeout |
+| `--delay-ms` | `500` | Base sleep between requests |
+| `--jitter-ms` | `0` | Random extra delay from 0 up to this value, added per request |
+| `--max-rotations` | `30` | Hard cap on address switches per run |
+| `--timeout-secs` | `10` | Per request timeout |
+
+Redirects are followed manually and every hop is checked against the scope list: the target host plus anything you pass in `--scope`. A redirect off that list is refused and logged, and no request is sent to it.
+
+Rotation priority when blocked: proxies first, then Mullvad locations, then a plain reconnect.
+
+If the Mullvad daemon is unreachable or errors out mid-run, waf-mul warns once and keeps fuzzing without rotation instead of dying. You will see a `[!] mullvad unavailable` line when this happens.
 
 ## Examples
 
-### Basic run against a single target
+Slow run with jitter for burst-sensitive targets:
 
 ```bash
-waf-mul --url https://target.com/api/search --param q --payloads payloads.txt
+waf-mul --url https://target.com/search --param q \
+  --payloads payloads.txt --delay-ms 2500 --jitter-ms 1500
 ```
 
-### Rotate through specific cities
+Random city rotation:
 
 ```bash
-waf-mul \
-  --url https://target.com/login --param email \
+waf-mul --url https://target.com/login --param email \
   --payloads payloads.txt \
-  --locations us:nyc,de:ber,gb:lon,se:got \
-  --mode random
+  --locations us:nyc,de:ber,gb:lon,se:got --mode random
 ```
 
-### Slow-and-quiet scan (evade burst detection)
+Proxy pool:
 
 ```bash
-waf-mul \
-  --url https://target.com/search --param q \
-  --payloads payloads.txt \
-  --delay-ms 2500 --max-rotations 10
+# proxies.txt
+# socks5://127.0.0.1:9050
+# socks5://user:pass@proxy2.example.com:1080
+# http://proxy3.example.com:8080
+
+waf-mul --url https://target.com/search --param q \
+  --payloads payloads.txt --proxies-file proxies.txt
 ```
 
-## Payload File Format
+Scope-restricted:
 
-One payload per line. Blank lines and `#` comments are ignored.
+```bash
+waf-mul --url https://target.com/search --param q \
+  --payloads payloads.txt --scope cdn.target.com,api.target.com
+```
+
+## Payload file
+
+One per line:
 
 ```
-# classic XSS probes
+# XSS probes
 <script>alert(1)</script>
 <img src=x onerror=alert(1)>
 
@@ -67,58 +84,45 @@ One payload per line. Blank lines and `#` comments are ignored.
 union select null,null,null
 ```
 
-Each payload is expanded into up to 6 mutations per request cycle:
-`raw`, `random-case`, `url-encode`, `double-encode`, `tab-newline`, `comment-split`.
+Each payload gets expanded into up to six mutations per cycle: raw, random case, URL encode, double encode, tab/newline injection, comment split. Order is shuffled each cycle so your request sequence is not predictable.
 
-## Reading the Output
+## Output markers
 
 | Marker | Meaning |
 |---|---|
-| `[+] HIT [200] mutation payload=...` | Request returned clean — payload not blocked |
-| `[-] blocked (cloudflare) ...` | WAF signature matched, rotation triggered |
-| `[-] blocked (rate-limit) ...` | HTTP 429 received |
-| `[*] new exit-ip=...` | Rotation verified with a changed IP |
-| `[!] rotation returned same exit-ip` | Relay re-roll landed on same address; tool rotates again |
+| `[R] REFLECTED [200]` | Payload survived and came back in the response body. Highest value results |
+| `[+] HIT [200]` | Clean response without reflection |
+| `[-] blocked (cloudflare)` | Block detected, source named in parens |
+| `[-] blocked (rate-limit)` | Got a 429 |
+| `[!] out-of-scope redirect refused` | Redirect target failed the scope check, nothing was sent |
+| `[!] mullvad unavailable` | Daemon error, run continues without rotation |
 
-## Proxy Pool Mode
+Reflection matching percent-decodes the response body before comparing, so payloads reflected in encoded form still get flagged.
 
-When `--proxy` or `--proxies-file` is set, waf-mul routes all traffic through SOCKS5/HTTP proxies instead of relying on the system tunnel. On a block it advances to the next proxy and verifies the egress IP through that proxy before resuming.
+## Local testing
 
-```
-# proxies.txt
-socks5://127.0.0.1:9050
-socks5://user:pass@proxy2.example.com:1080
-http://proxy3.example.com:8080
-```
+Do not point this at random hosts while developing. Use the bundled fake WAF:
 
 ```bash
-waf-mul --url https://target.com/search --param q \
-  --payloads payloads.txt --proxies-file proxies.txt
+python tests/test_server.py &
+./target/release/waf-mul --url http://127.0.0.1:8899/search --param q --payloads payloads.txt
 ```
 
-Rotation source priority: **proxies > Mullvad locations > plain reconnect**. Proxy mode is ideal on headless servers where the Mullvad GUI/tunnel isn't available, or when you want per-request isolation without touching the global VPN state.
+The fake WAF blocks script tags with a decode-once filter, returns 429 on `alert(`, reflects everything else, and has a `/redirect` endpoint that bounces to an out-of-scope host. Good for verifying blocks, reflection flags, rotation paths and scope refusals without touching a real target.
 
-## Hardening Mullvad API Access (censored networks)
+## Mullvad API access on censored networks
 
-waf-mul depends on the Mullvad daemon reaching `api.mullvad.net` for relay lists, login, and device validation. On restrictive networks (or a VPS in a censored region) that API can be blocked, which silently breaks rotation. The app ships an **API access** feature with bridge methods; manage it via CLI:
+Relay rotation needs the Mullvad daemon to reach its own API for relay lists and login. On restrictive networks that API can be blocked, which breaks rotation quietly. Check it before a run:
 
 ```bash
 mullvad api-access list
 mullvad api-access test 3
 ```
 
-If every method shows unreachable, add a local SOCKS5 remote entry pointing at a bridge you control:
+If everything shows unreachable, add a SOCKS5 remote entry pointing at a bridge you control:
 
 ```bash
 mullvad api-access add socks5 remote "bridge" 127.0.0.1 1080
-mullvad api-access test <id>
 ```
 
-Note: Mullvad's standalone `apisocks5` utility (which served this exact purpose) is discontinued — the functionality now lives in the app's API access / encrypted DNS proxy settings. Also be aware that **lockdown mode blocks local proxy listeners while disconnected**; if you run both lockdown mode and an API bridge, test the combination before a live engagement.
-
-## Tips
-
-- **Sequential mode** gives deterministic coverage of your location list; **random** avoids predictable patterns.
-- Datacenter VPN ASNs (including Mullvad's) are often flagged by Cloudflare/Akamai — rotation defeats *IP-based* blocks and rate limits, while the mutation engine handles *signature-based* detection. Both layers matter.
-- Keep `--max-rotations` bounded so a hard-blocked target doesn't burn your whole relay list.
-- Only run against in-scope targets; log your runs for bounty reports.
+Two things worth knowing: Mullvad's standalone `apisocks5` utility is discontinued, the functionality moved into the app's API access settings. And lockdown mode blocks local proxy listeners while disconnected, so test that combination before you rely on it.

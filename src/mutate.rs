@@ -65,3 +65,39 @@ pub fn mutate(payload: &str) -> Vec<Mutation> {
     variants.shuffle(&mut rand::thread_rng());
     variants
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn url_encode_encodes_specials() {
+        assert_eq!(url_encode("<script>"), "%3Cscript%3E");
+        assert_eq!(url_encode("a b"), "a%20b");
+        assert_eq!(url_encode("safe-_."), "safe-_.");
+    }
+
+    #[test]
+    fn double_encode_encodes_twice() {
+        assert_eq!(double_encode("<"), "%253C");
+    }
+
+    #[test]
+    fn comment_split_replaces_spaces() {
+        assert_eq!(comment_split("' OR 1=1"), "'/**/OR/**/1=1");
+    }
+
+    #[test]
+    fn random_case_preserves_length_and_letters() {
+        let out = random_case("abcdefghij");
+        assert_eq!(out.len(), 10);
+        assert_eq!(out.to_lowercase(), "abcdefghij");
+    }
+
+    #[test]
+    fn mutate_always_includes_raw_first_cycle() {
+        let m = mutate("<x>");
+        assert!(m.iter().any(|v| v.name == "raw"));
+        assert!(m.len() >= 5);
+    }
+}
