@@ -1,0 +1,19 @@
+[package]
+name = "waf-mul"
+version = "0.1.0"
+edition = "2021"
+description = "WAF evasion fuzzer with Mullvad relay rotation"
+license = "MIT"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+colored = "2"
+rand = "0.8"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+tokio = { version = "1", features = ["full"] }
+
+[profile.release]
+lto = true
+strip = true
